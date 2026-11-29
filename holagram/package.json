@@ -1,0 +1,14 @@
+{
+  "name": "holagram-server",
+  "private": true,
+  "version": "0.1.0",
+  "description": "HolaGram: virtual numbers and login codes delivered through an official Telegram bot",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "dev": "MOCK_BOT=1 node --env-file-if-exists=.env server.js"
+  }
+}
