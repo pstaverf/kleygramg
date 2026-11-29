@@ -22,7 +22,7 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends nasm && \
     rm -rf /var/lib/apt/lists/*
 
-RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" /home/gradle/.android && \\
+RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" /home/gradle/.android && \
     cd /tmp && \
     curl -fL "${ANDROID_SDK_URL}" -o commandlinetools.zip && \
     unzip commandlinetools.zip && \
