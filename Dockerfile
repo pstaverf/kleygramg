@@ -33,24 +33,29 @@ RUN sdkmanager \
     "ndk;${ANDROID_NDK_VERSION}" \
     "cmake;3.22.1"
 
-CMD mkdir -p /home/source/TMessagesProj/build/outputs/apk/standalone \
+# The build runs in /tmp/build, not /home/gradle: the container is usually started with
+# --user $(id -u):$(id -g), and /home/gradle belongs to the image's gradle user, so extracting
+# the sources there fails with "Cannot utime / change mode: Operation not permitted".
+CMD export BUILD_DIR=/tmp/build && \
+    rm -rf "$BUILD_DIR" && \
+    mkdir -p "$BUILD_DIR" && \
+    mkdir -p /home/source/TMessagesProj/build/outputs/apk/standalone \
              /home/source/TMessagesProj/build/outputs/apk/huawei && \
-    mkdir -p /home/gradle/TMessagesProj/build/outputs/bundle && \
     mkdir -p /home/source/TMessagesProj/build/outputs/native-debug-symbols && \
     mkdir -p /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_App \
              /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppHuawei \
              /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppStandalone && \
     tar -C /home/source \
         --exclude=./.git --exclude=.cxx --exclude=build --exclude=.gradle --exclude=./local.properties \
-        -cf - . | tar -C /home/gradle -xf - && \
-    cd /home/gradle && \
+        -cf - . | tar -C "$BUILD_DIR" -xf - && \
+    cd "$BUILD_DIR" && \
     gradle --parallel \
         :TMessagesProj_App:bundleBundleAfatRelease \
         :TMessagesProj_AppStandalone:assembleAfatStandalone \
         :TMessagesProj_AppHuawei:assembleAfatRelease --stacktrace && \
-    cp -R /home/gradle/TMessagesProj_AppHuawei/build/outputs/apk/. /home/source/TMessagesProj/build/outputs/apk/huawei && \
-    cp -R /home/gradle/TMessagesProj_AppStandalone/build/outputs/apk/. /home/source/TMessagesProj/build/outputs/apk/standalone && \
-    cp -R /home/gradle/TMessagesProj_App/build/outputs/bundle/. /home/source/TMessagesProj/build/outputs/bundle && \
-    cp -R /home/gradle/TMessagesProj_App/build/outputs/mapping/. /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_App && \
-    cp -R /home/gradle/TMessagesProj_AppHuawei/build/outputs/mapping/. /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppHuawei && \
-    cp -R /home/gradle/TMessagesProj_AppStandalone/build/outputs/mapping/. /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppStandalone
+    cp -R "$BUILD_DIR"/TMessagesProj_AppHuawei/build/outputs/apk/. /home/source/TMessagesProj/build/outputs/apk/huawei && \
+    cp -R "$BUILD_DIR"/TMessagesProj_AppStandalone/build/outputs/apk/. /home/source/TMessagesProj/build/outputs/apk/standalone && \
+    cp -R "$BUILD_DIR"/TMessagesProj_App/build/outputs/bundle/. /home/source/TMessagesProj/build/outputs/bundle && \
+    cp -R "$BUILD_DIR"/TMessagesProj_App/build/outputs/mapping/. /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_App && \
+    cp -R "$BUILD_DIR"/TMessagesProj_AppHuawei/build/outputs/mapping/. /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppHuawei && \
+    cp -R "$BUILD_DIR"/TMessagesProj_AppStandalone/build/outputs/mapping/. /home/source/TMessagesProj/build/outputs/mapping/TMessagesProj_AppStandalone
