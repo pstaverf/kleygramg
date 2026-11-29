@@ -16,7 +16,13 @@ ENV PATH=${PATH}:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platfo
 ENV PATH=${PATH}:${ANDROID_NDK_HOME}
 ENV PATH=${PATH}:${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin
 
-RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" /home/gradle/.android && \
+# TMessagesProj/jni/CMakeLists.txt runs enable_language(ASM_NASM) for the x86/x86_64 ABIs
+# (libyuv and friends ship .asm sources), so nasm must be on PATH.
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends nasm && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN mkdir -p "${ANDROID_HOME}/cmdline-tools" /home/gradle/.android && \\
     cd /tmp && \
     curl -fL "${ANDROID_SDK_URL}" -o commandlinetools.zip && \
     unzip commandlinetools.zip && \
