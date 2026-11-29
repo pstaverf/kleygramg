@@ -35,7 +35,6 @@ const config = {
   // Mock mode prints codes instead of sending them; it must never run in production.
   mock: env.MOCK_BOT === '1',
   dataFile: env.DATA_FILE || path.join(ROOT, 'data', 'store.json'),
-  publicDir: path.join(ROOT, 'public'),
   // Telegram user id allowed to hand out, replace and move numbers.
   ownerId: String(env.OWNER_TG_ID || '6025818386').trim(),
   codeTtlSec: positive(env.CODE_TTL_SECONDS, 300),
@@ -536,15 +535,6 @@ function sessionFor(req) {
 
 /* --------------------------------------------------------------- http layer */
 
-const MIME = {
-  '.html': 'text/html; charset=utf-8',
-  '.css': 'text/css; charset=utf-8',
-  '.js': 'text/javascript; charset=utf-8',
-  '.svg': 'image/svg+xml',
-  '.png': 'image/png',
-  '.json': 'application/json; charset=utf-8',
-};
-
 function sendJson(res, status, payload) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
@@ -582,25 +572,6 @@ async function bodyOrNull(req, res) {
   }
 }
 
-async function serveStatic(res, pathname) {
-  const relative = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
-  const file = path.join(config.publicDir, relative);
-  if (!file.startsWith(config.publicDir + path.sep)) {
-    fail(res, 403, 'FORBIDDEN', 'Forbidden');
-    return;
-  }
-  try {
-    const data = await readFile(file);
-    res.writeHead(200, {
-      'content-type': MIME[path.extname(file)] || 'application/octet-stream',
-      'cache-control': 'no-cache',
-    });
-    res.end(data);
-  } catch {
-    fail(res, 404, 'NOT_FOUND', 'Not found');
-  }
-}
-
 const publicAccount = (account) => ({
   number: account.number,
   numberPretty: prettyNumber(account.number),
@@ -629,7 +600,7 @@ async function handleApi(req, res, url) {
     return true;
   }
 
-  // Local helper for the login screen: a virtual number without a real bot chat.
+  // Local helper for testing without a real bot chat (mock mode only).
   // Refused as soon as the server runs with a real token.
   if (route === 'POST /api/dev/account') {
     if (!config.mock) {
@@ -737,11 +708,8 @@ const server = createServer(async (req, res) => {
       if (!(await handleApi(req, res, url))) fail(res, 404, 'NOT_FOUND', 'Not found');
       return;
     }
-    if (req.method !== 'GET' && req.method !== 'HEAD') {
-      fail(res, 405, 'METHOD_NOT_ALLOWED', 'Method not allowed');
-      return;
-    }
-    await serveStatic(res, url.pathname);
+    // The server is an API for the Android app only: no web pages are served.
+    fail(res, 404, 'NOT_FOUND', 'Not found');
   } catch (error) {
     log('request failed:', error.message);
     if (!res.headersSent) fail(res, 500, 'INTERNAL', 'Internal error');
