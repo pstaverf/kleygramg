@@ -28,10 +28,17 @@ RUN sdkmanager \
     --sdk_root="${ANDROID_HOME}" \
     "build-tools;36.0.0" \
     "build-tools;${ANDROID_BUILD_TOOLS_VERSION}" \
+    "build-tools;35.0.0" \
     "platforms;android-${ANDROID_VERSION}" \
     "platform-tools" \
     "ndk;${ANDROID_NDK_VERSION}" \
     "cmake;3.22.1"
+
+# The build runs as an arbitrary host uid (--user $(id -u):$(id -g)), so the Android Gradle
+# plugin cannot write into the root-owned SDK. Submodule modules (e.g. media3) pin their own
+# build-tools version and AGP tries to download the missing one at build time; make the SDK
+# writable for any user so that download works.
+RUN chmod -R a+rwX "${ANDROID_HOME}"
 
 # The build runs in /tmp/build, not /home/gradle: the container is usually started with
 # --user $(id -u):$(id -g), and /home/gradle belongs to the image's gradle user, so extracting
