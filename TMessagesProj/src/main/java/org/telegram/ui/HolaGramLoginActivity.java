@@ -97,7 +97,7 @@ public class HolaGramLoginActivity extends BaseFragment {
         subtitleView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText));
         column.addView(subtitleView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 10, 0, 0));
 
-        numberField = createField(context, "+7 999 000-00-01", InputType.TYPE_CLASS_PHONE, 0);
+        numberField = createField(context, "+1 415 555 0123", InputType.TYPE_CLASS_PHONE, 0);
         column.addView(numberField, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 26, 0, 0));
 
         codeField = createField(context, "Код из Telegram", InputType.TYPE_CLASS_NUMBER, 6);
@@ -135,7 +135,7 @@ public class HolaGramLoginActivity extends BaseFragment {
         footerTextView.setGravity(Gravity.CENTER_HORIZONTAL);
         footerTextView.setLineSpacing(AndroidUtilities.dp(2), 1f);
         footerTextView.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText4));
-        footerTextView.setText("Номер выдаёт бот HolaGram в Telegram по команде /start. Это внутренний номер HolaGram, а не ваш телефон.");
+        footerTextView.setText("Номер выдаёт бот HolaGram в Telegram: /start → «Получить номер». Это внутренний номер HolaGram, а не ваш телефон.");
         column.addView(footerTextView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, 0, 24, 0, 0));
 
         primaryButton.setOnClickListener(v -> {
@@ -283,7 +283,7 @@ public class HolaGramLoginActivity extends BaseFragment {
     private void submitNumber() {
         String number = numberField.getText().toString().trim();
         if (number.replaceAll("\\D", "").length() < 10) {
-            showStatus("Введите номер вида +7 999 000-00-01.", true);
+            showStatus("Введите номер вида +1 415 555 0123.", true);
             return;
         }
         pendingNumber = number;
@@ -333,7 +333,7 @@ public class HolaGramLoginActivity extends BaseFragment {
             return result.message;
         }
         if ("NUMBER_NOT_FOUND".equals(result.error)) {
-            return "Такого номера нет. Откройте бота в Telegram и отправьте /start.";
+            return "Такого номера нет. Откройте бота в Telegram, отправьте /start и нажмите «Получить номер».";
         }
         return "Что-то пошло не так. Попробуйте ещё раз.";
     }

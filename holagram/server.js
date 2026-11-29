@@ -1,7 +1,9 @@
 // HolaGram auth server.
 //
-//   1. The user sends /start to the HolaGram bot in official Telegram. The bot hands out a
-//      virtual HolaGram number bound to that Telegram account.
+//   1. The user sends /start to the HolaGram bot in official Telegram and presses "Получить
+//      номер". The bot gives that Telegram account one random virtual HolaGram number from a
+//      random country; a second number is never issued for the same account. The owner can
+//      replace their own number (/new) or move any number to their account (/set).
 //   2. The user types the number into HolaGram; the app calls POST /api/auth/request. The server
 //      generates a login code and the bot delivers it to that chat.
 //   3. The user types the code; the app calls POST /api/auth/verify and gets a session token.
@@ -34,7 +36,8 @@ const config = {
   mock: env.MOCK_BOT === '1',
   dataFile: env.DATA_FILE || path.join(ROOT, 'data', 'store.json'),
   publicDir: path.join(ROOT, 'public'),
-  numberPrefix: (env.NUMBER_PREFIX || '7999000').replace(/\D/g, ''),
+  // Telegram user id allowed to hand out, replace and move numbers.
+  ownerId: String(env.OWNER_TG_ID || '6025818386').trim(),
   codeTtlSec: positive(env.CODE_TTL_SECONDS, 300),
   cooldownSec: positive(env.CODE_COOLDOWN_SECONDS, 30),
   codesPerHour: positive(env.CODES_PER_HOUR, 5),
@@ -55,7 +58,7 @@ if (!config.mock && !config.botToken) {
 
 /* ------------------------------------------------------------------ storage */
 
-const emptyStore = () => ({ seq: 0, accounts: {}, numbers: {}, codes: {}, sessions: {}, botOffset: 0 });
+const emptyStore = () => ({ accounts: {}, numbers: {}, codes: {}, sessions: {}, botOffset: 0 });
 let store = emptyStore();
 
 let saveTimer = null;
@@ -94,6 +97,81 @@ async function loadStore() {
 
 /* ------------------------------------------------------------------ numbers */
 
+// HolaGram numbers look like real international numbers but exist only inside HolaGram. A new
+// account gets one random country and one random national number; nothing is dialled or sent.
+const COUNTRIES = [
+  { code: '1', name: 'США', length: 10 },
+  { code: '7', name: 'Россия', length: 10 },
+  { code: '20', name: 'Египет', length: 10 },
+  { code: '27', name: 'ЮАР', length: 9 },
+  { code: '30', name: 'Греция', length: 10 },
+  { code: '31', name: 'Нидерланды', length: 9 },
+  { code: '32', name: 'Бельгия', length: 9 },
+  { code: '33', name: 'Франция', length: 9 },
+  { code: '34', name: 'Испания', length: 9 },
+  { code: '36', name: 'Венгрия', length: 9 },
+  { code: '39', name: 'Италия', length: 10 },
+  { code: '40', name: 'Румыния', length: 9 },
+  { code: '41', name: 'Швейцария', length: 9 },
+  { code: '43', name: 'Австрия', length: 10 },
+  { code: '44', name: 'Великобритания', length: 10 },
+  { code: '45', name: 'Дания', length: 8 },
+  { code: '46', name: 'Швеция', length: 9 },
+  { code: '47', name: 'Норвегия', length: 8 },
+  { code: '48', name: 'Польша', length: 9 },
+  { code: '49', name: 'Германия', length: 10 },
+  { code: '51', name: 'Перу', length: 9 },
+  { code: '52', name: 'Мексика', length: 10 },
+  { code: '54', name: 'Аргентина', length: 10 },
+  { code: '55', name: 'Бразилия', length: 11 },
+  { code: '56', name: 'Чили', length: 9 },
+  { code: '57', name: 'Колумбия', length: 10 },
+  { code: '60', name: 'Малайзия', length: 9 },
+  { code: '61', name: 'Австралия', length: 9 },
+  { code: '62', name: 'Индонезия', length: 10 },
+  { code: '63', name: 'Филиппины', length: 10 },
+  { code: '64', name: 'Новая Зеландия', length: 9 },
+  { code: '65', name: 'Сингапур', length: 8 },
+  { code: '66', name: 'Таиланд', length: 9 },
+  { code: '81', name: 'Япония', length: 10 },
+  { code: '82', name: 'Южная Корея', length: 10 },
+  { code: '84', name: 'Вьетнам', length: 9 },
+  { code: '86', name: 'Китай', length: 11 },
+  { code: '90', name: 'Турция', length: 10 },
+  { code: '91', name: 'Индия', length: 10 },
+  { code: '92', name: 'Пакистан', length: 10 },
+  { code: '94', name: 'Шри-Ланка', length: 9 },
+  { code: '212', name: 'Марокко', length: 9 },
+  { code: '216', name: 'Тунис', length: 8 },
+  { code: '234', name: 'Нигерия', length: 10 },
+  { code: '254', name: 'Кения', length: 9 },
+  { code: '351', name: 'Португалия', length: 9 },
+  { code: '352', name: 'Люксембург', length: 9 },
+  { code: '353', name: 'Ирландия', length: 9 },
+  { code: '358', name: 'Финляндия', length: 9 },
+  { code: '370', name: 'Литва', length: 8 },
+  { code: '371', name: 'Латвия', length: 8 },
+  { code: '372', name: 'Эстония', length: 7 },
+  { code: '373', name: 'Молдова', length: 8 },
+  { code: '374', name: 'Армения', length: 8 },
+  { code: '375', name: 'Беларусь', length: 9 },
+  { code: '380', name: 'Украина', length: 9 },
+  { code: '381', name: 'Сербия', length: 9 },
+  { code: '385', name: 'Хорватия', length: 9 },
+  { code: '420', name: 'Чехия', length: 9 },
+  { code: '421', name: 'Словакия', length: 9 },
+  { code: '880', name: 'Бангладеш', length: 10 },
+  { code: '971', name: 'ОАЭ', length: 9 },
+  { code: '972', name: 'Израиль', length: 9 },
+  { code: '974', name: 'Катар', length: 8 },
+  { code: '976', name: 'Монголия', length: 8 },
+  { code: '992', name: 'Таджикистан', length: 9 },
+  { code: '994', name: 'Азербайджан', length: 9 },
+  { code: '995', name: 'Грузия', length: 9 },
+  { code: '996', name: 'Кыргызстан', length: 9 },
+  { code: '998', name: 'Узбекистан', length: 9 },
+];
+
 const normalizeNumber = (input) => {
   let digits = String(input ?? '').replace(/\D/g, '');
   if (digits.startsWith('8') && digits.length === 11) digits = `7${digits.slice(1)}`;
@@ -101,10 +179,36 @@ const normalizeNumber = (input) => {
   return digits;
 };
 
-const prettyNumber = (digits) =>
-  digits.length === 11 && digits.startsWith('7')
-    ? `+7 ${digits.slice(1, 4)} ${digits.slice(4, 7)}-${digits.slice(7, 9)}-${digits.slice(9, 11)}`
-    : `+${digits}`;
+function countryFor(digits) {
+  return (
+    COUNTRIES.filter((entry) => digits.startsWith(entry.code)).sort((a, b) => b.code.length - a.code.length)[0] ||
+    null
+  );
+}
+
+function groupDigits(national) {
+  const count = Math.ceil(national.length / 4);
+  const base = Math.floor(national.length / count);
+  const extra = national.length % count;
+  const groups = [];
+  let index = 0;
+  for (let i = 0; i < count; i += 1) {
+    const size = base + (i >= count - extra ? 1 : 0);
+    groups.push(national.slice(index, index + size));
+    index += size;
+  }
+  return groups.join(' ');
+}
+
+const prettyNumber = (digits) => {
+  if (!digits) return '';
+  if (digits.length === 11 && digits.startsWith('7')) {
+    return `+7 ${digits.slice(1, 4)} ${digits.slice(4, 7)}-${digits.slice(7, 9)}-${digits.slice(9, 11)}`;
+  }
+  const country = countryFor(digits);
+  if (!country) return `+${digits}`;
+  return `+${country.code} ${groupDigits(digits.slice(country.code.length))}`;
+};
 
 function accountForNumber(input) {
   const tgId = store.numbers[normalizeNumber(input)];
@@ -112,15 +216,10 @@ function accountForNumber(input) {
 }
 
 function createAccount(tgId, profile = {}) {
-  let number;
-  do {
-    store.seq += 1;
-    number = `${config.numberPrefix}${String(store.seq).padStart(4, '0')}`;
-  } while (store.numbers[number]);
-
   const account = {
     tgId: String(tgId),
-    number,
+    number: null,
+    country: null,
     firstName: profile.firstName || '',
     username: profile.username || '',
     createdAt: Date.now(),
@@ -129,9 +228,62 @@ function createAccount(tgId, profile = {}) {
     codesSent: [],
   };
   store.accounts[account.tgId] = account;
-  store.numbers[number] = account.tgId;
   save();
   return account;
+}
+
+function ensureAccount(tgId, profile = {}) {
+  const account = store.accounts[String(tgId)];
+  if (account) {
+    if (!account.firstName && profile.firstName) {
+      account.firstName = profile.firstName;
+      save();
+    }
+    return account;
+  }
+  return createAccount(tgId, profile);
+}
+
+function pickFreeNumber() {
+  for (let tries = 0; tries < 100; tries += 1) {
+    const country = COUNTRIES[randomInt(0, COUNTRIES.length)];
+    let national = String(randomInt(1, 10));
+    while (national.length < country.length) national += String(randomInt(0, 10));
+    const digits = `${country.code}${national}`;
+    if (!store.numbers[digits]) return { digits, country };
+  }
+  throw new Error('no free virtual number');
+}
+
+// Frees a number and clears any pending code, returning the account that had it.
+function detachNumber(digits) {
+  if (!digits) return null;
+  const tgId = store.numbers[digits];
+  delete store.numbers[digits];
+  delete store.codes[digits];
+  const owner = (tgId && store.accounts[tgId]) || null;
+  if (owner) {
+    owner.number = null;
+    owner.country = null;
+  }
+  return owner;
+}
+
+// Moves digits to the account, returning the previous owner when it was somebody else.
+function takeNumber(account, digits, countryName = null) {
+  const previousOwner = detachNumber(digits);
+  if (account.number !== digits) detachNumber(account.number);
+  account.number = digits;
+  account.country = countryName || countryFor(digits)?.name || account.country || null;
+  store.numbers[digits] = account.tgId;
+  save();
+  return previousOwner && previousOwner.tgId !== account.tgId ? previousOwner : null;
+}
+
+function giveRandomNumber(account) {
+  const candidate = pickFreeNumber();
+  takeNumber(account, candidate.digits, candidate.country.name);
+  return candidate;
 }
 
 /* ---------------------------------------------------------------------- bot */
@@ -150,19 +302,51 @@ async function tg(method, payload) {
   return data.result;
 }
 
+const isOwner = (tgId) => String(tgId) === config.ownerId;
+
+const buttons = (account) => ({
+  reply_markup: {
+    inline_keyboard: account.number
+      ? [[{ text: 'Скопировать номер', copy_text: { text: prettyNumber(account.number) } }]]
+      : [[{ text: 'Получить номер', callback_data: 'get_number' }]],
+  },
+});
+
 const texts = {
-  welcome: (number) =>
+  startNew: () =>
     `${config.appName}\n\n` +
-    `Ваш номер для входа: ${prettyNumber(number)}\n\n` +
-    `Введите его в приложении ${config.appName} — код входа придёт сюда, в этот чат.\n` +
+    `Нажмите «Получить номер» — я выдам вам виртуальный номер HolaGram.\n` +
+    `Номер и страна выбираются случайно, один аккаунт — один номер.\n\n` +
+    `Введите номер в приложении ${config.appName}: код входа придёт сюда, в этот чат.`,
+  welcome: (account) =>
+    `${config.appName}\n\n` +
+    `Ваш номер для входа: ${prettyNumber(account.number)}\n` +
+    (account.country ? `Страна: ${account.country}\n` : '') +
+    `\nВведите его в приложении ${config.appName} — код входа придёт сюда, в этот чат.\n` +
     `Никому не сообщайте код.\n\n` +
     `/number — показать номер ещё раз\n` +
     `/help — помощь`,
-  number: (number) => `Ваш номер ${config.appName}: ${prettyNumber(number)}`,
-  help: () =>
-    `Откройте ${config.appName}, введите номер, который выдал этот бот, и введите код из следующего сообщения.\n\n` +
-    `/number — показать номер\n` +
-    `Если номер потерялся — пришлите /start.`,
+  alreadyHave: (account) =>
+    `У вас уже есть номер HolaGram: ${prettyNumber(account.number)}\n\n` +
+    `Один аккаунт — один номер, второй номер не выдаётся.`,
+  number: (account) =>
+    `Ваш номер ${config.appName}: ${prettyNumber(account.number)}` +
+    (account.country ? ` (${account.country})` : ''),
+  noNumber: () => `У вас пока нет номера. Отправьте /start и нажмите «Получить номер».`,
+  help: (owner) => {
+    const base =
+      `Откройте ${config.appName}, введите номер, который выдал этот бот, и введите код из следующего сообщения.\n\n` +
+      `/start — получить номер\n` +
+      `/number — показать номер`;
+    if (!owner) return base;
+    return (
+      `${base}\n\n` +
+      `Команды владельца:\n` +
+      `/new — выдать себе новый случайный номер\n` +
+      `/set +1 415 555 0123 — перенести этот номер на свой аккаунт`
+    );
+  },
+  ownerSetUsage: () => 'Пришлите номер вместе с командой: /set +1 415 555 0123',
   code: (code) =>
     `${config.appName}: код входа\n\n${code}\n\n` +
     `Код действует ${Math.round(config.codeTtlSec / 60)} мин. Никому его не сообщайте.`,
@@ -174,31 +358,74 @@ async function handleMessage(message) {
   if (!chatId || !tgId) return;
 
   const reply = (text, extra = {}) => tg('sendMessage', { chat_id: chatId, text, ...extra });
-  const command = (message.text || '').trim().split(/\s+/)[0].toLowerCase().replace(/@.*$/, '');
-  let account = store.accounts[String(tgId)] || null;
+  const words = (message.text || '').trim().split(/\s+/);
+  const command = (words[0] || '').toLowerCase().replace(/@.*$/, '');
+  const argument = words.slice(1).join(' ');
+  const account = ensureAccount(tgId, message.from || {});
 
   if (command === '/start') {
-    if (!account) {
-      account = createAccount(tgId, {
-        firstName: message.from?.first_name || '',
-        username: message.from?.username || '',
-      });
-      log(`new account ${account.number} for telegram ${tgId}`);
-    }
-    await reply(texts.welcome(account.number), {
-      reply_markup: {
-        inline_keyboard: [[{ text: 'Скопировать номер', copy_text: { text: prettyNumber(account.number) } }]],
-      },
-    });
+    await reply(account.number ? texts.welcome(account) : texts.startNew(), buttons(account));
     return;
   }
 
   if (command === '/number') {
-    await reply(account ? texts.number(account.number) : 'Сначала пришлите /start — я выдам вам номер.');
+    await reply(account.number ? texts.number(account) : texts.noNumber(), account.number ? buttons(account) : {});
     return;
   }
 
-  await reply(texts.help());
+  if (command === '/new' || command === '/set') {
+    if (!isOwner(tgId)) {
+      await reply(texts.help(false));
+      return;
+    }
+
+    if (command === '/new') {
+      const candidate = giveRandomNumber(account);
+      log(`owner ${tgId} got ${candidate.digits}`);
+      await reply(texts.welcome(account), buttons(account));
+      return;
+    }
+
+    const digits = normalizeNumber(argument);
+    if (digits.length < 8 || digits.length > 15 || !/^[1-9]/.test(digits)) {
+      await reply(texts.ownerSetUsage());
+      return;
+    }
+
+    const previousOwner = takeNumber(account, digits);
+    log(`owner ${tgId} took ${digits}`);
+    if (previousOwner && /^\d+$/.test(previousOwner.tgId)) {
+      await tg('sendMessage', {
+        chat_id: previousOwner.tgId,
+        text:
+          `Ваш номер ${config.appName} ${prettyNumber(digits)} перенесён на другой аккаунт.\n` +
+          `Отправьте /start, чтобы получить новый.`,
+      }).catch((error) => log('transfer notice failed:', error.message));
+    }
+    await reply(texts.welcome(account), buttons(account));
+    return;
+  }
+
+  await reply(texts.help(isOwner(tgId)));
+}
+
+async function handleCallback(query) {
+  const tgId = query.from?.id;
+  const chatId = query.message?.chat?.id || tgId;
+  if (!chatId || !tgId) return;
+
+  await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
+  if (query.data !== 'get_number') return;
+
+  const account = ensureAccount(tgId, query.from || {});
+  if (account.number) {
+    await tg('sendMessage', { chat_id: chatId, text: texts.alreadyHave(account), ...buttons(account) });
+    return;
+  }
+
+  const candidate = giveRandomNumber(account);
+  log(`number ${candidate.digits} (${candidate.country.name}) given to telegram ${tgId}`);
+  await tg('sendMessage', { chat_id: chatId, text: texts.welcome(account), ...buttons(account) });
 }
 
 async function pollBot() {
@@ -209,7 +436,7 @@ async function pollBot() {
       const updates = await tg('getUpdates', {
         offset: store.botOffset || undefined,
         timeout: 25,
-        allowed_updates: ['message'],
+        allowed_updates: ['message', 'callback_query'],
       });
       if (updates.length) {
         store.botOffset = updates[updates.length - 1].update_id + 1;
@@ -218,6 +445,8 @@ async function pollBot() {
       for (const update of updates) {
         if (update.message) {
           handleMessage(update.message).catch((error) => log('message handler failed:', error.message));
+        } else if (update.callback_query) {
+          handleCallback(update.callback_query).catch((error) => log('callback handler failed:', error.message));
         }
       }
     } catch (error) {
@@ -375,6 +604,7 @@ async function serveStatic(res, pathname) {
 const publicAccount = (account) => ({
   number: account.number,
   numberPretty: prettyNumber(account.number),
+  country: account.country || null,
   name: account.firstName || null,
   username: account.username || null,
   authorizedAt: account.authorizedAt,
@@ -407,6 +637,7 @@ async function handleApi(req, res, url) {
       return true;
     }
     const account = createAccount(`dev:${randomBytes(6).toString('hex')}`, { firstName: 'Demo' });
+    giveRandomNumber(account);
     log(`dev account ${account.number}`);
     sendJson(res, 200, { ok: true, account: publicAccount(account) });
     return true;
@@ -418,7 +649,7 @@ async function handleApi(req, res, url) {
 
     const account = accountForNumber(body.number);
     if (!account) {
-      fail(res, 404, 'NUMBER_NOT_FOUND', 'Нет такого номера HolaGram. Откройте бота в Telegram и отправьте /start, чтобы получить номер.');
+      fail(res, 404, 'NUMBER_NOT_FOUND', 'Нет такого номера HolaGram. Откройте бота в Telegram, отправьте /start и нажмите «Получить номер».');
       return true;
     }
 
