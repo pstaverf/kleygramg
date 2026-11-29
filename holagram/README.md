@@ -115,6 +115,27 @@ POST https://<host>/api/auth/verify   {"number": "+1 415 555 0123", "code": "123
 Собрать APK в этой среде нельзя: нужны Android SDK 36, NDK 27.2.12479018 и 22 сабмодуля
 (TDLib, boringssl и др.). Код Android-клиента написан под существующий проект, но не собирался.
 
+### Сборка APK в GitHub Actions
+
+Вместо VPS APK собирает workflow `.github/workflows/build-apk.yml` — через `Dockerfile` из корня
+репозитория (тот же образ: JDK 17, SDK 36, NDK 27.2.12479018, CMake 3.22.1).
+
+1. Actions → **Build HolaGram APK** → **Run workflow** (или пуш тега `v*`).
+2. Внизу прогона, в разделе **Artifacts**, скачать `holagram-apk-<sha>`.
+3. В архиве два APK и AAB:
+   - `HolaGram-<версия>-<versionCode>-standalone.apk` — для телефона (без Google Services);
+   - `HolaGram-<версия>-<versionCode>-huawei.apk` — для AppGallery;
+   - `HolaGram-<версия>-<versionCode>.aab` — бандл для магазина.
+
+   Всё подписано тестовым `TMessagesProj/config/release.keystore` из репозитория. Для публикации
+   замените кистор и пароли в `gradle.properties` на свои. В `Dockerfile` результаты Huawei
+   (`app-huawei.apk`) и standalone (`app.apk`) кладутся в разные подпапки
+   (`build/outputs/apk/huawei`, `.../standalone`), а workflow переименовывает их в
+   `...-huawei.apk` и `...-standalone.apk`, чтобы файлы не путались.
+
+Полная afat-сборка (4 ABI + TDLib) идёт долго и может не уложиться в лимит job в 6 часов; если так
+случится — запускайте workflow на теге и смотрите лог шага **Build APK**.
+
 ## Хостинг
 
 Любой VPS или PaaS с Node 22+: `BOT_TOKEN` и `OWNER_TG_ID` в переменных окружения, `DATA_FILE`

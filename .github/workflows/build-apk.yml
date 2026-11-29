@@ -1,0 +1,95 @@
+name: Build HolaGram APK
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    # A full afat (4 ABI) build is slow; GitHub kills jobs at 6 hours anyway.
+    timeout-minutes: 350
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost
+          sudo apt-get clean
+          docker system prune -af || true
+          df -h /
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Checkout submodules (shallow)
+        run: git submodule update --init --recursive --depth=1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build the builder image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: holagram-build:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # The Dockerfile's CMD runs gradle and copies the outputs back into the mounted source tree:
+      #   TMessagesProj/build/outputs/apk/standalone/app.apk  (signed with the repo keystore)
+      #   TMessagesProj/build/outputs/apk/huawei/app.apk
+      #   TMessagesProj/build/outputs/bundle/...               (AAB)
+      - name: Build APK
+        run: |
+          mkdir -p TMessagesProj/build/outputs/apk/standalone TMessagesProj/build/outputs/apk/huawei
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e GRADLE_USER_HOME=/tmp/gradle \
+            -v "$PWD:/home/source" \
+            holagram-build:latest
+
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^APP_VERSION_NAME=//p' gradle.properties | head -1)
+          apk_code=$(sed -n 's/^APP_VERSION_CODE=//p' gradle.properties | head -1)
+          name="HolaGram-${version:-dev}-${apk_code:-0}"
+          mkdir -p artifacts
+          find TMessagesProj/build/outputs \( -name '*.apk' -o -name '*.aab' \) | sort
+          # Each build writes app.apk / app-huawei.apk into its own output folder; copy by flavor
+          # so the two never overwrite each other in the artifact.
+          for flavor in standalone huawei; do
+            src=$(find "TMessagesProj/build/outputs/apk/${flavor}" -name '*.apk' | head -1)
+            if [ -n "$src" ]; then
+              cp "$src" "artifacts/${name}-${flavor}.apk"
+            fi
+          done
+          if [ -z "$(ls artifacts/*.apk 2>/dev/null)" ]; then
+            echo "No APK was produced" >&2
+            exit 1
+          fi
+          if ls TMessagesProj/build/outputs/bundle/*/*.aab >/dev/null 2>&1; then
+            cp TMessagesProj/build/outputs/bundle/*/*.aab "artifacts/${name}.aab"
+          fi
+          ls -lh artifacts
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: holagram-apk-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 30
